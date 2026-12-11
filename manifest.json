@@ -1,0 +1,11 @@
+{
+  "name": "Arduino Laro-Aral",
+  "short_name": "Arduino Aral",
+  "description": "Matuto ng Arduino habang naglalaro: circuit + code simulator sa Tagalog.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0b4a4f",
+  "theme_color": "#00878f",
+  "lang": "tl",
+  "icons": []
+}
