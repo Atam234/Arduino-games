@@ -36,3 +36,18 @@ Naka-save ang progreso sa browser (localStorage).
 | `js/runtime.js` | Virtual na Arduino: pins, PWM, analogRead, Serial, button bounce, robot |
 | `js/content.js` | Lahat ng aralin, gawain, test, hints at quiz |
 | `js/app.js` | Ang laro mismo (mga screen, wiring, editor, pagsusuri, XP) |
+
+## Android APK
+
+Nasa `android/` ang Android app: isang WebView na nagpapakita ng laro mula sa sarili nitong files, kaya gumagana ito kahit walang internet. Naka-save pa rin sa phone ang progreso.
+
+- **Awtomatiko:** sa bawat push, ang GitHub Actions workflow na `.github/workflows/android-apk.yml` ang nagbu-build ng APK. I-download ito sa tab na **Actions** → piliin ang pinakabagong "Build Android APK" → **Artifacts** → `ArduinoLaroAral-apk` (zip na may `ArduinoLaroAral.apk`).
+- **Sa sariling computer** (kailangan ng Android Studio o Android SDK + JDK 17):
+  ```sh
+  mkdir -p android/app/src/main/assets/www
+  cp -r index.html manifest.json js android/app/src/main/assets/www/
+  cd android && gradle assembleDebug
+  # APK: android/app/build/outputs/apk/debug/app-debug.apk
+  ```
+
+Para i-install sa phone: buksan ang APK file at payagan ang "Install unknown apps" kapag tinanong.
