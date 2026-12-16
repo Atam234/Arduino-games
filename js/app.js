@@ -274,13 +274,13 @@
     let s = '';
     if (lv.robot) s += '<div class="svgwrap"><svg id="arena" viewBox="0 0 400 300"></svg></div><div class="wbar"><span class="msg">Pindutin kahit saan sa arena para ilipat ang ilaw. Ang robot ay may sensor sa A0 (kaliwa) at A1 (kanan).</span><button class="btn sm" id="rReset">I-reset ang robot</button></div>';
     else s += '<div class="svgwrap" id="sw"><svg id="cv" viewBox="0 0 420 780"><g id="root"></g></svg></div>' +
-      '<div class="wbar"><span class="msg" id="wmsg">Pindutin ang isang bilog na dulo (terminal), tapos ang kabila, para magkabit ng wire.</span><button class="btn sm" id="delW" hidden>Tanggalin</button><button class="btn sm" id="zoomB">Zoom</button><button class="btn sm" id="resetW">I-reset ang wiring</button></div>' +
+      '<div class="wbar"><span class="msg" id="wmsg">Pindutin ang isang bilog na dulo (terminal), tapos ang kabila, para magkabit ng wire.</span><button class="btn sm warn" id="delW" hidden>Tanggalin</button><button class="btn sm" id="zoomB">Zoom +</button><button class="btn sm" id="resetW">I-reset ang wiring</button></div>' +
       (lv.sandbox ? '<div class="tray" id="tray"></div><div class="tray" id="selTools"></div>' : '');
     s += '<div class="inputs" id="inputs"></div><div class="diag" id="diag"></div>' +
       '<div class="term-box"><header><span>Serial Monitor · 9600 baud</span><button class="btn" id="clrS">Linisin</button></header><pre id="serial"></pre></div>';
     $('#pBench').innerHTML = s;
     $('#clrS').onclick = () => { LV.serial = ''; $('#serial').textContent = ''; };
-    if (lv.robot) { drawArena(); $('#arena').onpointerdown = e => { const p = svgPt($('#arena'), e); LV.light = { x: Math.round(p.x), y: Math.round(p.y) }; if (LV.sim && LV.sim.robot) LV.sim.robot.light = LV.light; drawArena(); }; $('#rReset').onclick = () => { if (LV.sim) startRun(); else drawArena(); }; }
+    if (lv.robot) { drawArena(); $('#arena').onclick = e => { const p = svgPt($('#arena'), e); LV.light = { x: Math.round(p.x), y: Math.round(p.y) }; if (LV.sim && LV.sim.robot) LV.sim.robot.light = LV.light; drawArena(); }; $('#rReset').onclick = () => { if (LV.sim) startRun(); else drawArena(); }; }
     else { bindCanvas(); drawCircuit(); }
     renderInputs();
     if (lv.sandbox) renderTray();
@@ -291,7 +291,7 @@
     const maxY = Math.max(520, ...LV.circ.comps.map(c => c.y + 80)); svg.setAttribute('viewBox', '0 0 420 ' + Math.ceil(maxY));
     $('#root').innerHTML = Circuit.render(LV.circ, LV.ui);
     paintDynamic();
-    const dw = $('#delW'); if (dw) dw.hidden = LV.ui.selWire == null || (LV.circ.wires[LV.ui.selWire] || {}).locked;
+    const dw = $('#delW'); if (dw) dw.hidden = !((LV.ui.selWire != null && !(LV.circ.wires[LV.ui.selWire] || {}).locked) || (LV.ui.selComp && LV.lv.sandbox));
     if (LV.lv.sandbox) renderSelTools();
   }
   function paintDynamic() {
@@ -302,36 +302,65 @@
   function bindCanvas() {
     const svg = $('#cv'); let drag = null;
     const nearest = (p, r) => { let best = null, bd = r; for (const t of Circuit.allTerms(LV.circ)) { const d = Math.hypot(t.x - p.x, t.y - p.y); if (d < bd) { bd = d; best = t.key; } } return best; };
+    const wrap = $('#sw');
+    const scroller = () => { let el = wrap.parentElement; while (el && el !== document.body) { const o = getComputedStyle(el).overflowY; if ((o === 'auto' || o === 'scroll') && el.scrollHeight > el.clientHeight) return el; el = el.parentElement; } return document.scrollingElement; };
     svg.addEventListener('pointerdown', e => {
+      if (e.button > 0) return;
       const p = svgPt(svg, e), term = nearest(p, 15);
       const wEl = e.target.closest('[data-w]'), cEl = e.target.closest('.comp');
-      drag = { p, term, w: wEl ? +wEl.dataset.w : null, comp: cEl ? cEl.dataset.id : null, moved: false };
+      drag = { p, term, w: wEl ? +wEl.dataset.w : null, comp: cEl ? cEl.dataset.id : null, moved: false, cx: e.clientX, cy: e.clientY };
       if (drag.comp && !term) {
         const c = LV.circ.comps.find(c => c.id === drag.comp);
-        if (c.type === 'button') { drag.press = true; pressBtn(c.id, true); }
+        // Habang tumatakbo ang simulation, ang pagpindot sa button ay "pagpindot" talaga.
+        // Kapag hindi tumatakbo, puwede itong piliin, ilipat o tanggalin gaya ng ibang parte.
+        if (c.type === 'button' && LV.sim) { drag.press = true; pressBtn(c.id, true); }
         else drag.off = { x: p.x - c.x, y: p.y - c.y };
+      }
+      if (!drag.off && !drag.press) { // terminal, wire o bakanteng lugar: tap = piliin, swipe = gumalaw (scroll)
+        const sc = scroller();
+        drag.pan = { sl: wrap.scrollLeft, st: wrap.scrollTop, sc, ps: sc.scrollTop };
       }
       try { svg.setPointerCapture(e.pointerId); } catch (er) { }
     });
     svg.addEventListener('pointermove', e => {
-      if (!drag || !drag.off || drag.term) return;
+      if (!drag) return;
+      if (drag.pan) {
+        const dx = e.clientX - drag.cx, dy = e.clientY - drag.cy;
+        if (!drag.moved && Math.hypot(dx, dy) < 8) return;
+        drag.moved = true; wrap.classList.add('panning');
+        const P0 = drag.pan; wrap.scrollLeft = P0.sl - dx;
+        const want = P0.st - dy; wrap.scrollTop = want; P0.sc.scrollTop = P0.ps + (want - wrap.scrollTop);
+        return;
+      }
+      if (!drag.off || drag.term) return;
       const p = svgPt(svg, e); if (!drag.moved && Math.hypot(p.x - drag.p.x, p.y - drag.p.y) < 6) return;
       drag.moved = true; const c = LV.circ.comps.find(c => c.id === drag.comp);
       c.x = Math.round(Math.max(30, Math.min(400, p.x - drag.off.x))); c.y = Math.round(Math.max(40, Math.min(900, p.y - drag.off.y)));
       $('#root').innerHTML = Circuit.render(LV.circ, LV.ui); paintDynamic();
     });
     const up = () => {
-      if (!drag) return; const d = drag; drag = null;
+      if (!drag) return; const d = drag; drag = null; wrap.classList.remove('panning');
       if (d.press) { pressBtn(d.comp, false); return; }
+      if (d.pan && d.moved) return;
       if (d.moved) { const c = LV.circ.comps.find(c => c.id === d.comp); (P.pos[LV.lv.id] = P.pos[LV.lv.id] || {})[c.id] = [c.x, c.y]; if (LV.lv.sandbox) saveSandbox(); save(); drawCircuit(); return; }
       if (d.term) tapTerm(d.term);
-      else if (d.w != null) { LV.ui.selWire = d.w; LV.ui.selTerm = null; LV.ui.selComp = null; const w = LV.circ.wires[d.w]; wmsg('Wire: ' + Circuit.termName(LV.circ, w.a) + ' ↔ ' + Circuit.termName(LV.circ, w.b) + (w.locked ? ' — naka-lock (bahagi ng handang circuit)' : '')); drawCircuit(); }
-      else if (d.comp && LV.lv.sandbox) { LV.ui.selComp = d.comp; LV.ui.selWire = null; drawCircuit(); }
-      else { LV.ui.selWire = null; LV.ui.selTerm = null; LV.ui.selComp = null; drawCircuit(); }
+      else if (d.w != null) { LV.ui.selWire = d.w; LV.ui.selTerm = null; LV.ui.selComp = null; const w = LV.circ.wires[d.w]; wmsg('Wire: ' + Circuit.termName(LV.circ, w.a) + ' ↔ ' + Circuit.termName(LV.circ, w.b) + (w.locked ? ' — naka-lock (bahagi ng handang circuit)' : ' — pindutin ang Tanggalin para alisin.')); drawCircuit(); }
+      else if (d.comp && LV.lv.sandbox) { LV.ui.selComp = d.comp; LV.ui.selWire = null; LV.ui.selTerm = null; const c = LV.circ.comps.find(c => c.id === d.comp); wmsg('Napili: ' + Circuit.partLabel(c) + '. Pindutin ang Tanggalin para alisin, o i-drag para ilipat.'); drawCircuit(); }
+      else if (d.comp) { const c = LV.circ.comps.find(c => c.id === d.comp); wmsg(c.type === 'button' ? 'Pindutin ang ▶ I-upload muna, tapos pindutin ang button para gamitin ito.' : 'I-drag ang parte para ilipat. Para magkabit ng wire, pindutin ang bilog na dulo nito.'); }
+      else { const had = LV.ui.selWire != null || LV.ui.selTerm || LV.ui.selComp; LV.ui.selWire = null; LV.ui.selTerm = null; LV.ui.selComp = null; if (had) wmsg('Pindutin ang isang bilog na dulo (terminal), tapos ang kabila, para magkabit ng wire.'); drawCircuit(); }
     };
-    svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', () => { if (drag && drag.press) pressBtn(drag.comp, false); drag = null; });
-    $('#delW').onclick = () => { const i = LV.ui.selWire; if (i == null) return; LV.circ.wires.splice(i, 1); LV.ui.selWire = null; wiresChanged(); wmsg('Natanggal ang wire.'); };
-    $('#zoomB').onclick = () => $('#sw').classList.toggle('zoom');
+    svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', () => { if (drag && drag.press) pressBtn(drag.comp, false); drag = null; wrap.classList.remove('panning'); });
+    $('#delW').onclick = () => {
+      const i = LV.ui.selWire;
+      if (i != null) { LV.circ.wires.splice(i, 1); LV.ui.selWire = null; wiresChanged(); wmsg('Natanggal ang wire.'); return; }
+      if (LV.ui.selComp && LV.lv.sandbox) removeComp(LV.ui.selComp);
+    };
+    $('#zoomB').onclick = () => {
+      const z = wrap.classList.toggle('zoom'); $('#zoomB').textContent = z ? 'Zoom −' : 'Zoom +';
+      if (z) { const t = LV.ui.selTerm && Circuit.allTerms(LV.circ).find(t => t.key === LV.ui.selTerm); const vb = svg.viewBox.baseVal, k = svg.clientWidth / vb.width;
+        if (t) { wrap.scrollLeft = t.x * k - wrap.clientWidth / 2; wrap.scrollTop = t.y * k - wrap.clientHeight / 2; } }
+      wmsg(z ? 'Naka-zoom: i-swipe ang board para gumalaw. Pindutin ang Zoom − para bumalik.' : 'Pindutin ang isang bilog na dulo (terminal), tapos ang kabila, para magkabit ng wire.');
+    };
     $('#resetW').onclick = () => {
       const m = modal('<h2>I-reset ang wiring?</h2><p>Babalik ang circuit sa simula ng level (mabubura ang mga wire na ginawa mo).</p><div class="mrow"><button class="btn" data-x>Huwag</button><button class="btn warn" data-y>I-reset</button></div>');
       m.querySelector('[data-x]').onclick = closeModal; m.querySelector('[data-y]').onclick = () => { LV.circ.wires = (LV.lv.pre || []).map(w => Object.assign({}, w)); delete P.pos[LV.lv.id]; closeModal(); wiresChanged(); };
@@ -416,12 +445,17 @@
       wmsg('Nadagdag ang ' + def[1] + '. I-drag para ilipat.');
     });
   }
+  function removeComp(id) {
+    const c = LV.circ.comps.find(x => x.id === id); if (!c) return;
+    stopRun(); LV.circ.comps = LV.circ.comps.filter(x => x !== c); LV.circ.wires = LV.circ.wires.filter(w => !w.a.startsWith(c.id + '.') && !w.b.startsWith(c.id + '.'));
+    LV.ui.selComp = null; saveSandbox(); drawCircuit(); renderInputs(); wmsg('Natanggal ang ' + Circuit.partLabel(c) + '.'); beep('click');
+  }
   function renderSelTools() {
     const box = $('#selTools'); if (!box) return; const c = LV.circ.comps.find(c => c.id === LV.ui.selComp);
     if (!c) { box.innerHTML = ''; return; }
-    box.innerHTML = '<span class="small" style="align-self:center">' + esc(Circuit.partLabel(c)) + ':</span><button class="btn sm warn" id="rmC">Tanggalin ang parte</button>' +
-      (c.type === 'resistor' ? '<button class="btn sm" id="cyC">Palitan ang value</button>' : '') + (c.type === 'led' ? '<button class="btn sm" id="cyC">Palitan ang kulay</button>' : '');
-    $('#rmC').onclick = () => { stopRun(); LV.circ.comps = LV.circ.comps.filter(x => x !== c); LV.circ.wires = LV.circ.wires.filter(w => !w.a.startsWith(c.id + '.') && !w.b.startsWith(c.id + '.')); LV.ui.selComp = null; saveSandbox(); drawCircuit(); renderInputs(); };
+    if (c.type !== 'resistor' && c.type !== 'led') { box.innerHTML = ''; return; }
+    box.innerHTML = '<span class="small" style="align-self:center;flex:none">' + esc(Circuit.partLabel(c)) + ':</span>' +
+      (c.type === 'resistor' ? '<button class="btn sm" id="cyC">Palitan ang value (' + (c.ohms >= 1000 ? c.ohms / 1000 + 'kΩ' : c.ohms + 'Ω') + ')</button>' : '<button class="btn sm" id="cyC">Palitan ang kulay</button>');
     if ($('#cyC')) $('#cyC').onclick = () => {
       if (c.type === 'resistor') { const v = [220, 1000, 10000]; c.ohms = v[(v.indexOf(c.ohms) + 1) % 3]; }
       else { const k = Object.keys(Circuit.LED_COL); c.color = k[(k.indexOf(c.color) + 1) % k.length]; }
@@ -553,7 +587,7 @@
   function tourBench() {
     const lv = LV.lv; const found = new Set(); let mode = 'explore', target = null, mistakes = 0;
     const hot = lv.hotspots.map(h => '<rect class="hot" data-h="' + h.id + '" x="' + h.x + '" y="' + h.y + '" width="' + h.w + '" height="' + h.h + '" rx="6"/>').join('');
-    $('#pBench').innerHTML = '<div class="codehead"><div class="seg" id="tseg"><button data-m="explore" class="on">Galugarin</button><button data-m="game">Laro: Hanapin!</button></div></div><div class="svgwrap"><svg id="tv" viewBox="0 0 210 512" style="max-width:340px"><g>' + Circuit.render({ comps: [], wires: [] }, { hot, noTerms: true }) + '</g></svg></div><div id="tinfo" class="card" style="margin-top:12px"></div>';
+    $('#pBench').innerHTML = '<div class="codehead"><div class="seg" id="tseg"><button data-m="explore" class="on">Galugarin</button><button data-m="game">Laro: Hanapin!</button></div></div><div id="tinfo" class="card stick" style="margin:0 0 12px;min-height:96px" aria-live="polite"></div><div class="svgwrap fit"><svg id="tv" viewBox="0 0 210 512"><g>' + Circuit.render({ comps: [], wires: [] }, { hot, noTerms: true }) + '</g></svg></div>';
     const info = (html) => $('#tinfo').innerHTML = html;
     const explore = () => info(say('Pindutin ang kahit anong bahagi ng Arduino para malaman kung ano ito! Kapag handa ka na, subukan ang "Laro: Hanapin!"'));
     const ask = () => {
@@ -588,7 +622,7 @@
     for (const r of rows) s += '<text x="22" y="' + (rowY(r) + 4) + '" style="font:700 11px Nunito;fill:#8a826b">' + r + '</text>';
     for (let c = 1; c <= cols; c++) s += '<text x="' + (x0 + (c - 1) * sp) + '" y="86" text-anchor="middle" style="font:700 10px Nunito;fill:#8a826b">' + c + '</text>';
     for (const h of holes) s += '<rect class="bb-hole" data-id="' + h.id + '" x="' + (h.x - 6) + '" y="' + (h.y - 6) + '" width="12" height="12" rx="2" fill="#3b3a36"/>';
-    $('#pBench').innerHTML = '<div class="codehead"><div class="seg" id="bseg"><button data-m="explore" class="on">Galugarin</button><button data-m="game">Laro: Konektado ba?</button></div></div><div class="svgwrap"><svg id="bbv" viewBox="0 0 ' + (cols * sp + 56) + ' 466" style="max-width:440px">' + s + '<g id="bbhl"></g></svg></div><div id="binfo" class="card" style="margin-top:12px"></div>';
+    $('#pBench').innerHTML = '<div class="codehead"><div class="seg" id="bseg"><button data-m="explore" class="on">Galugarin</button><button data-m="game">Laro: Konektado ba?</button></div></div><div id="binfo" class="card stick" style="margin:0 0 12px;min-height:96px" aria-live="polite"></div><div class="svgwrap fit"><svg id="bbv" viewBox="0 0 ' + (cols * sp + 56) + ' 466">' + s + '<g id="bbhl"></g></svg></div>';
     const info = html => $('#binfo').innerHTML = html;
     const hl = (ids, col) => $('#bbhl').innerHTML = holes.filter(h => ids.includes(h.id)).map(h => '<rect x="' + (h.x - 8) + '" y="' + (h.y - 8) + '" width="16" height="16" rx="4" fill="none" stroke="' + col + '" stroke-width="3"/>').join('');
     const groupName = g => ({ tp: 'ang buong + na linya sa itaas', tn: 'ang buong − na linya sa itaas', bp: 'ang buong + na linya sa ibaba', bn: 'ang buong − na linya sa ibaba' }[g] || ('hanay ' + parseInt(g) + ', ' + (g.endsWith('L') ? 'a–e' : 'f–j')));
