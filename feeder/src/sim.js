@@ -186,6 +186,14 @@ export class World {
   v5() { const T = this.curTable(); return val(T, 'v5', this.m.i); }
   vcc(id) { const T = this.curTable(); return val(T, 'vcc:' + id, this.m.i); }
   quantity(name) { const T = this.curTable(); return val(T, name, this.m.i); }
+  // Multimeter: boltahe ng terminal a kaugnay ng terminal b (null kapag lumulutang o hindi nakakabit)
+  probe(a, b) {
+    const nl = this.netlist(), na = nl.netOf(a), nb = nl.netOf(b);
+    if (na < 0 || nb < 0) return null;
+    const T = this.curTable(), f = T.info.floatNets || [];
+    if (f.includes(na) || f.includes(nb)) return null;
+    return val(T, 'n' + na, this.m.i) - val(T, 'n' + nb, this.m.i);
+  }
 
   /* ================= PANGUNAHING HAKBANG ================= */
   advance(dt) {
@@ -350,7 +358,27 @@ export class World {
       this.setMcu(v5 > 1.5 ? 'brown' : 'off');
       return;
     }
+    if (this.resetHeld) { if (this.mcu.state !== 'off') this.setMcu('off'); return; } // naka-hold ang RESET (hal. habang nag-a-upload)
     if (this.mcu.state === 'off' || this.mcu.state === 'brown') { this.mcu.boot = 0.6; this.setMcu('boot'); }
+  }
+  // "Palitan ang sira": ibalik sa ayos ang lahat ng nasira (ang gastos ay naitala na sa stats.cost)
+  repair() {
+    const amb = this.env.ambient;
+    this.dead = {}; this.deadPins = new Set(); this.unoDead = false; this.blown = new Set(); this.broken = new Set();
+    this.fuseHeat = {}; this.aval = {}; this.pinStress = {}; this.l298Off = {}; this.regOff = false; this.usbTrip = false; this.usbHeat = 0;
+    for (const id in this.temp) this.temp[id] = amb;
+    this.wireT = this.wireT.map(() => amb); this.m.T = amb;
+    this.once = new Set(); this.mcu.state = 'off'; this.agg = null;
+    this.rewire();
+  }
+  damageList() {
+    const out = [];
+    for (const id in this.dead) { const p = this.part(id); out.push({ what: 'part', id, name: p ? (p.model || PDEF[p.type].name) : id }); }
+    for (const p of this.deadPins) out.push({ what: 'pin', id: p, name: 'pin ' + pinKey(p) + ' ng Arduino' });
+    if (this.unoDead) out.push({ what: 'uno', name: 'Arduino Uno' });
+    for (const id of this.blown) out.push({ what: 'fuse', id, name: 'fuse' });
+    for (const k of this.broken) out.push({ what: 'wire', id: k, name: 'wire #' + (k + 1) });
+    return out;
   }
   setMcu(s) {
     if (this.mcu.state === s) return;
@@ -506,7 +534,7 @@ export class World {
   note(code, lvl, msg) {
     if (this.once.has(code)) return;
     this.once.add(code);
-    const e = { t: this.t, lvl, code, msg };
+    const e = { t: this.t, tod: this.timeOfDay(), lvl, code, msg };
     this.log.push(e); if (this.log.length > 300) this.log.shift();
     this.emit('log', e);
   }

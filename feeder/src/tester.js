@@ -68,7 +68,7 @@ export async function runCheck(M, parts, wires, code, lang, opts = {}) {
       if (opts.onProgress && (rec.tl.length % 50 === 0)) opts.onProgress(T.progress ? T.progress(w) : w.t / T.secs);
     }
   };
-  m = new MCU(w, { fast: true, until: T.secs, maxWall: opts.maxWall || 45000, minLoop: T.minLoop });
+  m = new MCU(w, { fast: true, until: T.secs, maxWall: opts.maxWall || 45000, minLoop: T.minLoop, yield: opts.yield });
   let comp = { errors: [], warnings: [] };
   if (code !== null && code !== undefined) {
     comp = m.load(code, lang);
@@ -76,9 +76,19 @@ export async function runCheck(M, parts, wires, code, lang, opts = {}) {
   }
   let res;
   if (m.factory) res = await m.run();
-  else { while (w.t < T.secs && !rec.stop) { w.advance(Math.min(0.25, T.secs - w.t)); await null; } res = { ok: true }; }
+  else { let ly = Date.now(); while (w.t < T.secs && !rec.stop) { w.advance(Math.min(0.25, T.secs - w.t)); if (Date.now() - ly > 25) { ly = Date.now(); if (opts.yield) await opts.yield(); else await null; } } res = { ok: true }; }
   const ctx = { w, m, rec, tl: rec.tl, ev: rec.ev, res, parts, wires, diag: diagnose(parts, wires), log: w.log.slice(), serial: m.serial, warnings: comp.warnings };
   return ctx;
+}
+
+// Para sa live mode: bawat pag-usad ng World ay dumadaan sa Recorder (mga hook, talaan, chart)
+export function instrument(w, rec, onTick) {
+  const orig = w.advance.bind(w);
+  w.advance = dt => {
+    let left = dt;
+    while (left > 1e-12) { const h = Math.min(left, rec.dt); orig(h); left -= h; rec.tick(); if (onTick) onTick(); }
+  };
+  return () => { w.advance = orig; };
 }
 
 export function applyEvent(w, e, rec) {

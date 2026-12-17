@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PatukaBot: manok na may gear (motor) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFAF0"
+        android:pathData="M36,64 C36,49 45,39 56,39 C64,39 70,43 72,49 L80,51 L74,57 C74,67 66,74 56,74 L44,74 C39.6,74 36,70 36,64 Z" />
+    <path android:fillColor="#E0533C" android:pathData="M54,36 C56,29 63,29 65,34 C61,33 58,35 58,39 Z" />
+    <path android:fillColor="#E08A1E" android:pathData="M79,49 L87,51 L79,55 Z" />
+    <path android:fillColor="#1D2A22" android:pathData="M65,46 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+    <path android:strokeColor="#F5B82E" android:strokeWidth="4" android:fillColor="#00000000"
+        android:pathData="M50,62 m-8,0 a8,8 0 1,0 16,0 a8,8 0 1,0 -16,0" />
+    <path android:strokeColor="#F5B82E" android:strokeWidth="4"
+        android:pathData="M50,50 L50,53 M50,71 L50,74 M38,62 L41,62 M59,62 L62,62" />
+</vector>

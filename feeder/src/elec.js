@@ -558,7 +558,9 @@ export function buildTable(nl, cfg) {
     }
     wireCurrents(nl, els, I, wbuf);
     for (const wi of nl.live) put('iw' + wi, k, wbuf[wi]);
+    for (let x = 0; x < nl.nNets; x++) put('n' + x, k, V[x] - V[ref]); // para sa multimeter
   }
+  info.floatNets = []; for (let x = 0; x < nl.nNets; x++) if (!seen[x]) info.floatNets.push(x);
   if (q.vm) for (let k = 1; k < xs.length; k++) if (q.vm[k] > q.vm[k - 1]) q.vm[k] = q.vm[k - 1];
   info.short = Object.keys(q).some(k => k.startsWith('ib:') && Math.abs(q[k][i0]) > 15);
   return { xs: Float64Array.from(xs), q, info, sys, n: xs.length, i0, r0 };

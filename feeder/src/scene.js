@@ -644,7 +644,43 @@ export class Bench {
     if (this.load === 'brake' && this.caliper) this.caliper.position.y = 6.7 - Math.min(1, (w.env.brake || 0) / 5) * 0.5;
   }
   pulseTX() { this.txBlink = 0.06; }
-  dispose() { this.renderer.dispose(); this.controls.dispose(); }
+  dispose() { this.controls.dispose(); this.renderer.dispose(); try { this.renderer.forceContextLoss(); } catch (e) { /* wala */ } }
+}
+
+/* ---------------- maliliit na larawan ng piyesa (para sa Garahe) ---------------- */
+B.wire = () => {
+  const g = new THREE.Group();
+  const mk = (r, color, z) => {
+    class Arc extends THREE.Curve { getPoint(t, o = new THREE.Vector3()) { return o.set(-5 + t * 10, Math.sin(t * Math.PI) * 2.2, z + Math.sin(t * TAU) * 0.8); } }
+    g.add(new THREE.Mesh(new THREE.TubeGeometry(new Arc(), 40, r, 10, false), mat(color, { roughness: 0.5 })));
+    for (const x of [-5, 5]) { const tip = cyl(r * 0.55, r * 0.55, 0.9, MT.silver(), 8, x + Math.sign(x) * 0.4, 0, z); tip.rotation.z = Math.PI / 2; g.add(tip); }
+  };
+  mk(0.16, '#2f6fd6', -1.6); mk(0.42, '#d63031', 1.6);
+  return { g, t: {} };
+};
+export function partThumbs(parts, size = 200, keyOf = p => p.type) {
+  const canvas = document.createElement('canvas'); canvas.width = canvas.height = size;
+  const R = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+  R.setPixelRatio(1); R.setSize(size, size, false); R.setClearColor(0x000000, 0);
+  R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 1.05;
+  const S = new THREE.Scene();
+  S.add(new THREE.HemisphereLight('#fff8ec', '#6d6250', 1.5));
+  const sun = new THREE.DirectionalLight('#fff3dc', 2.4); sun.position.set(25, 50, 35); S.add(sun);
+  const cam = new THREE.PerspectiveCamera(28, 1, 0.1, 800), out = {};
+  const dir = new THREE.Vector3(0.7, 0.9, 1.15).normalize(), sph = new THREE.Sphere();
+  try {
+    for (const p of parts) {
+      const b = B[p.type]; if (!b) continue;
+      const m = b(p); S.add(m.g); m.g.updateMatrixWorld(true);
+      new THREE.Box3().setFromObject(m.g).getBoundingSphere(sph);
+      const dist = sph.radius / Math.sin(THREE.MathUtils.degToRad(cam.fov / 2)) * 1.04;
+      cam.position.copy(sph.center).addScaledVector(dir, dist); cam.near = dist / 40; cam.far = dist * 4; cam.updateProjectionMatrix(); cam.lookAt(sph.center);
+      R.render(S, cam);
+      out[keyOf(p)] = canvas.toDataURL('image/png');
+      S.remove(m.g);
+    }
+  } finally { R.dispose(); try { R.forceContextLoss(); } catch (e) { /* wala */ } }
+  return out;
 }
 
 /* ---------------- manok ---------------- */

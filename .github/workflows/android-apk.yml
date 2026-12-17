@@ -3,7 +3,7 @@ name: Build Android APK
 on:
   push:
     branches: ['**']
-    paths: ['index.html', 'manifest.json', 'js/**', 'android/**', '.github/workflows/android-apk.yml']
+    paths: ['index.html', 'manifest.json', 'js/**', 'feeder/**', 'android/**', '.github/workflows/android-apk.yml']
   workflow_dispatch:
 
 jobs:
@@ -11,6 +11,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Buuin ang PatukaBot 3D (app.js) at subukan ang mga misyon
+        working-directory: feeder
+        run: |
+          npm ci
+          npm run build
+          node test/missions.mjs
 
       - uses: actions/setup-java@v4
         with:
@@ -21,17 +32,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Kopyahin ang laro sa assets
+      - name: Kopyahin ang mga laro sa assets
         run: |
-          mkdir -p android/app/src/main/assets/www
-          cp -r index.html manifest.json js android/app/src/main/assets/www/
+          mkdir -p android/app/src/laroaral/assets/www android/app/src/patukabot/assets/www
+          cp -r index.html manifest.json js android/app/src/laroaral/assets/www/
+          cp feeder/index.html feeder/app.js android/app/src/patukabot/assets/www/
 
-      - name: Build debug APK
+      - name: Build debug APK (dalawang laro)
         working-directory: android
         run: gradle --no-daemon assembleDebug
 
-      - name: Pangalanan ang APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk ArduinoLaroAral.apk
+      - name: Pangalanan ang mga APK
+        run: |
+          cp android/app/build/outputs/apk/laroaral/debug/app-laroaral-debug.apk ArduinoLaroAral.apk
+          cp android/app/build/outputs/apk/patukabot/debug/app-patukabot-debug.apk PatukaBot3D.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PatukaBot3D-apk
+          path: PatukaBot3D.apk
 
       - uses: actions/upload-artifact@v4
         with:

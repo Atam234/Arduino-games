@@ -14,6 +14,20 @@ android {
         versionName '1.0'
     }
 
+    // Dalawang laro, dalawang APK: ang orihinal na Arduino Laro-Aral at ang PatukaBot 3D (motor at feeder)
+    flavorDimensions.add('laro')
+    productFlavors {
+        laroaral {
+            dimension 'laro'
+            applicationId 'com.arduinolaroaral.app'
+        }
+        patukabot {
+            dimension 'laro'
+            applicationId 'com.arduinolaroaral.patukabot'
+            versionName '1.0-patukabot'
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false

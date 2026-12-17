@@ -37,7 +37,7 @@ export class MCU {
   flush() { if (this.pend > 0) { const p = this.pend; this.pend = 0; this.w.advance(p); } this.check(); }
   check() { if (this.resetFlag) throw RESET; if (!this.running) throw STOP; if (this.o.until && this.w.t >= this.o.until) throw STOP; }
   async pace() {
-    if (this.o.fast) { if (now() - this.lastY > 25) { this.lastY = now(); await null; if (now() - this.t0r > (this.o.maxWall || 20000)) throw this.err('timeout', 'Masyadong matagal ang simulation.'); } return; }
+    if (this.o.fast) { if (now() - this.lastY > 25) { this.lastY = now(); if (this.o.yield) await this.o.yield(); else await null; if (now() - this.t0r > (this.o.maxWall || 20000)) throw this.err('timeout', 'Masyadong matagal ang simulation.'); } return; }
     const ahead = (this.w.t - this.t0v) / this.speed - (now() - this.t0r) / 1000;
     if (ahead > 0.004) await sleep(Math.min(ahead * 1000, 60));
     else if (now() - this.lastY > 30) { this.lastY = now(); await sleep(0); }

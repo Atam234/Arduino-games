@@ -4,3 +4,6 @@ android/build/
 android/app/build/
 android/local.properties
 feeder/node_modules/
+feeder/app.js
+android/app/src/laroaral/assets/
+android/app/src/patukabot/assets/

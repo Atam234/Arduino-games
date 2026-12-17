@@ -219,7 +219,7 @@ def loop():
   lockCode: true,
   task: 'Ang motor ay may preno na 1.2 N·m (parang punong hopper). Subukan ang bawat "switch" gamit ang pagpili sa itaas, pindutin ang SURIIN (40 segundong takbo), at hanapin ang kayang magpaikot nang 35 rpm pataas nang hindi lalampas sa 50°C.',
   goals: [
-    { id: 'g0', t: 'Subukan (SURIIN) ang hindi bababa sa 3 iba\'t ibang switch.', live: (w, S) => S.tried && S.tried.size >= 3 },
+    { id: 'g0', t: 'Subukan (SURIIN) ang hindi bababa sa 3 iba\'t ibang switch.', live: (w, S) => S.tried && S.tried.size >= 3, how: 'Pumili ng ibang switch sa "Switch" (sa ilalim ng 3D), tapos pindutin ulit ang Suriin.' },
     { id: 'g1', t: 'Umikot ang motor nang 35 rpm o higit pa (pagkalipas ng 40 s).' },
     { id: 'g2', t: 'Hindi lumampas sa 50°C ang switch.' },
     { id: 'g3', t: 'Walang nasira.' },
@@ -380,7 +380,7 @@ def loop():
   tray: [{ type: 'diode', x: { model: '1N5819' }, id: 'd' }],
   task: 'Walang flyback diode ang circuit na ito! (1) Patakbuhin (▶) at tingnan ang Oscilloscope sa METRO — makikita mo ang spike sa Drain. (2) Kunin ang diode sa tray at ikabit nang tama. (3) Kung nasira ang MOSFET, palitan ito. (4) SURIIN.',
   goals: [
-    { id: 'g0', t: 'Makita ang spike (patakbuhin muna nang walang diode).', live: w => w.stats.spikes > 0 },
+    { id: 'g0', t: 'Makita ang spike (patakbuhin muna nang walang diode).', live: w => w.stats.spikes > 0, how: 'Patakbuhin muna nang WALANG diode (▶ I-upload o Suriin), tapos tingnan ang Metro → Oscilloscope.' },
     { id: 'g1', t: 'Ang pinakamataas na boltahe sa Drain ay mas mababa sa 20V.' },
     { id: 'g2', t: 'Gumagana pa rin ang PWM (umiikot ang motor).' },
     { id: 'g3', t: 'Walang nasira.' },
