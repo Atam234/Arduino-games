@@ -51,7 +51,7 @@ export class World {
     this.meters = { i: 0, irms: 0, vm: 0, rpm: 0, v5: 0, vin: 0, ibat: 0, iusb: 0 };
     this.acc = null; this.peak = { i: 0, vds: 0 };
     this.stats = { maxI: 0, maxVspike: 0, energy: 0, cost: 0, resets: 0, spikes: 0, onTime: 0 };
-    this.tables = new Map(); this.nlCache = new Map();
+    this.tables = new Map(); this.nlCache = new Map(); this._nl = null; this._kStatic = null; this.agg = null;
     this._lastKey = ''; this.T = null; this._steady = 0;
     this.buzz = 0; this.sonarTrig = -1; this.rtcAdj = 0; this.rtcLost = false;
     this.dirty = true;
@@ -67,16 +67,30 @@ export class World {
     this.wireT = this.wires.map((_, i) => this.wireT[i] ?? this.env.ambient);
     this.rewire();
   }
-  rewire() { this.tables.clear(); this.nlCache.clear(); this.dirty = true; this._lastKey = ''; }
+  rewire() { this.tables.clear(); this.nlCache.clear(); this._nl = null; this.dirty = true; this._lastKey = ''; }
+  // kapag may nagbago (pin, power, sira...), kailangang buuin ulit ang "key" ng circuit
+  get dirty() { return this._dirty; }
+  set dirty(v) { this._dirty = v; if (v) this._kStatic = null; }
   part(id) { return this.parts.find(p => p.id === id); }
   partOfType(t) { return this.parts.find(p => p.type === t); }
-  get uno() { return this.parts.find(p => p.type === 'uno'); }
+  get uno() { if (this._unoP === undefined || this._unoParts !== this.parts) { this._unoParts = this.parts; this._unoP = this.parts.find(p => p.type === 'uno') || null; } return this._unoP; }
 
   netlist() {
+    if (this._nl && this._nlB === this.broken.size) return this._nl;
     const k = [...this.broken].join(',');
     let nl = this.nlCache.get(k);
     if (!nl) { nl = buildNetlist(this.parts, this.wires, this.broken); this.nlCache.set(k, nl); }
+    this._nl = nl; this._nlB = this.broken.size;
     return nl;
+  }
+  // mga pin ng Arduino na may nakakabit (naka-cache sa netlist)
+  actPins() {
+    const nl = this.netlist(), u = this.uno;
+    if (nl._act && nl._actU === u) return nl._act;
+    const r = [];
+    if (u) for (let p = 2; p <= 19; p++) if (nl.wired.has(u.id + '.' + pinKey(p))) r.push(p);
+    nl._act = r; nl._actU = u;
+    return r;
   }
   sameNet(a, b) { const nl = this.netlist(); const x = nl.netOf(a), y = nl.netOf(b); return x >= 0 && x === y; }
 
@@ -97,8 +111,8 @@ export class World {
   pressButton(id, down) { this.btn[id] = !!down; this.dirty = true; }
 
   /* -------- PWM -------- */
-  pwmPins() { const r = []; for (let p = 2; p <= 19; p++) { const c = this.pins[p]; if (c.mode === 1 && c.duty > 0 && this.pinActive(p)) r.push(p); } return r; }
-  pinActive(p) { const u = this.uno; return !!u && this.netlist().wired.has(u.id + '.' + pinKey(p)); }
+  pwmPins() { const r = []; for (const p of this.actPins()) { const c = this.pins[p]; if (c.mode === 1 && c.duty > 0) r.push(p); } return r; }
+  pinActive(p) { return this.actPins().includes(p); }
   pwmLevel(p, t) { const c = this.pins[p], T = 1 / pwmFreq(p); const ph = (t % T) / T; return ph < c.duty / 255 ? 1 : 0; }
   nextEdge(t, pw) {
     let best = Infinity;
@@ -113,13 +127,18 @@ export class World {
   /* -------- state key at table -------- */
   mcuPinsActive() { return this.mcu.state === 'on'; }
   key(t, pw) {
+    if (this._kStatic === null || this.t - this._kT > 0.5) { this._kStatic = this.staticKey(pw); this._kT = this.t; }
+    let s = this._kStatic;
+    for (const p of pw) s += '~' + p + '=' + this.pwmLevel(p, t);
+    return s;
+  }
+  staticKey(pw) {
     let s = '';
     const on = this.mcuPinsActive();
-    for (let p = 2; p <= 19; p++) {
-      if (!this.pinActive(p)) continue;
+    for (const p of this.actPins()) {
       const c = this.pins[p];
       const mode = on ? c.mode : 0;
-      const lvl = mode === 1 ? (c.duty > 0 && pw.includes(p) ? this.pwmLevel(p, t) : c.lvl) : 0;
+      const lvl = mode === 1 ? (c.duty > 0 && pw.includes(p) ? 'P' : c.lvl) : 0;
       s += p + ':' + mode + lvl + ',';
     }
     s += '|u' + (this.env.usb && !this.usbTrip ? 1 : 0) + (this.regOff ? 'R' : '') + (this.unoDead ? 'X' : '') + (on ? '' : 'r');
@@ -184,41 +203,61 @@ export class World {
     const pw = this.pwmPins();
     const M = MOTOR;
     const moving = !this.m.stuck || Math.abs(this.m.i) > 2e-3;
-    let h;
+    let h, Tp = 0;
     if (pw.length) {
-      const T = 1 / Math.min(...pw.map(pwmFreq));
-      h = this._steady > 3 ? Math.min(maxH, T * 8) : Math.min(maxH, T);
-      // ihanay sa simula ng period para tama ang ulit
+      Tp = 1 / Math.min(...pw.map(pwmFreq));
+      h = this._steady > 3 ? Math.min(maxH, Tp * 8) : Math.min(maxH, Tp);
     } else if (moving) h = Math.min(maxH, this._steady > 3 ? 0.01 : 0.002);
     else h = Math.min(maxH, this.idleStep());
+    // SHORT CIRCUIT sa fuse? Maliliit na hakbang at agarang pagsusuri (sa totoo, pumuputok ang fuse sa loob ng ~1 ms)
+    const Tc = this.curTable();
+    for (const nm of Tc.fuseN) {
+      const id = nm.slice(3), r = (this.part(id) || {}).amps || 3;
+      if (!this.blown.has(id) && Math.abs(val(Tc, nm, this.m.i)) > 2 * r) { h = Math.min(h, 0.001); this._urgent = true; break; }
+    }
     if (this.mcu.state === 'boot') { this.mcu.boot -= h; if (this.mcu.boot <= 1e-9) this.setMcu('on'); }
     if (this.dirty) { this.dirty = false; this._steady = 0; }
-    // electrical
-    const acc = newAcc();
+    // electrical (naiipon sa this.agg hanggang sa susunod na "mabagal" na update)
+    const acc = this.agg || (this.agg = newAcc());
+    const Q0 = acc.Q, I20 = acc.I2; acc.iStep = 0;
     const w0 = this.m.w, i0 = this.m.i;
     const E = M.Ke * this.m.w;
+    const scope = this.scope.on ? this : null;
     let t = this.t, i = this.m.i;
     const tEnd = this.t + h;
+    // steady na PWM: kalkulahin nang eksakto ang ISANG period; kung paulit-ulit na (periodic), ulitin na lang ang resulta
+    if (pw.length === 1 && this._steady > 3 && !scope && h >= 2 * Tp - 1e-12) {
+      const nper = Math.floor(h / Tp + 1e-9);
+      const a1 = newAcc();
+      const i1 = this.integSpan(t, t + Tp, i, E, pw, a1, null);
+      const per = Math.abs(i1 - i) <= 0.003 + 0.01 * Math.abs(i);
+      mergeAcc(acc, a1, per ? nper : 1);
+      i = i1; t += (per ? nper : 1) * Tp;
+    }
+    if (t < tEnd - 1e-12) i = this.integSpan(t, tEnd, i, E, pw, acc, scope);
+    this.m.i = i;
+    // mekanikal
+    const iAvg = (acc.Q - Q0) / h;
+    this.mech(h, iAvg);
+    this.t += h; acc.h += h;
+    // thermal at damage
+    this.afterStep(h, acc, iAvg, (acc.I2 - I20) / h);
+    // steady?
+    const dw = Math.abs(this.m.w - w0), di = Math.abs(i - i0);
+    if (dw < 1e-3 * Math.max(1, Math.abs(this.m.w)) && (pw.length ? true : di < 1e-4)) this._steady++; else this._steady = 0;
+    return h;
+  }
+  integSpan(t, tEnd, i, E, pw, acc, scope) {
     let guard = 0;
     while (t < tEnd - 1e-12 && guard++ < 5000) {
       const tn = pw.length ? Math.min(tEnd, this.nextEdge(t + 1e-10, pw)) : tEnd;
       const tm = (t + tn) / 2;
       this._pwNow = pw; this._tKey = tm;
       const T = this.table(this.key(tm, pw));
-      i = integ(T, i, E, tn - t, acc, this.scope.on ? this : null, t);
+      i = integ(T, i, E, tn - t, acc, scope, t);
       t = tn;
     }
-    this.m.i = i;
-    // mekanikal
-    const iAvg = acc.Q / h;
-    this.mech(h, iAvg);
-    this.t += h;
-    // thermal at damage
-    this.afterStep(h, acc);
-    // steady?
-    const dw = Math.abs(this.m.w - w0), di = Math.abs(i - i0);
-    if (dw < 1e-3 * Math.max(1, Math.abs(this.m.w)) && (pw.length ? true : di < 1e-4)) this._steady++; else this._steady = 0;
-    return h;
+    return i;
   }
 
   idleStep() {
@@ -322,21 +361,29 @@ export class World {
   }
 
   /* -------- thermal, damage at iba pa -------- */
-  afterStep(h, acc) {
+  // mabilis na bahagi (bawat hakbang): mga metro ng kuryente ng motor
+  afterStep(h, acc, iA, i2) {
+    const M = MOTOR, mt = this.meters;
+    this.iwin = (this.iwin || 0) + (iA - (this.iwin || 0)) * (1 - Math.exp(-h / 0.02));
+    mt.i = iA; mt.irms = Math.sqrt(Math.max(0, i2)); mt.ipk = acc.iStep; mt.iavg = this.iwin; mt.rpm = this.m.w / (M.N * TAU2) * 60;
+    mt.iavgPk = Math.max(mt.iavgPk || 0, Math.abs(this.iwin));
+    mt.ipkMax = Math.max(mt.ipkMax || 0, acc.iStep);
+    if (acc.iStep > this.stats.maxI) this.stats.maxI = acc.iStep;
+    if (Math.abs(iA) > 0.05) this.stats.onTime += h;
+    if (this.scope.on) this.scopePush(this.t, this.m.i, this.curTable());
+    if (acc.h < 0.02 && !this._urgent) return; // ipunin muna ang maliliit na hakbang
+    this._urgent = false; this.agg = null;
+    finalize(acc);
+    this.slowStep(acc.h, acc);
+  }
+  // mabagal na bahagi (bawat ~20 ms): init, pagkasira, baterya, manukan
+  slowStep(h, acc) {
     const amb = this.env.ambient, M = MOTOR;
     const avg = n => (acc.S[n] || 0) / h, rms = n => Math.sqrt((acc.S2[n] || 0) / h), mx = n => acc.MX[n] ?? 0, mn = n => acc.MN[n] ?? 0;
     const T = this.T = this.curTable();
-    // meters
-    const irms = Math.sqrt(acc.I2 / h);
-    const iA = acc.Q / h;
-    this.iwin = (this.iwin || 0) + (iA - (this.iwin || 0)) * (1 - Math.exp(-h / 0.02));
-    Object.assign(this.meters, { i: iA, irms, ipk: acc.iMax, iavg: this.iwin, vm: avg('vm'), rpm: this.m.w / (M.N * TAU2) * 60, vin: avg('vin'), iusb: avg('iusb') });
-    this.meters.iavgPk = Math.max(this.meters.iavgPk || 0, Math.abs(this.iwin));
-    this.meters.ipkMax = Math.max(this.meters.ipkMax || 0, acc.iMax);
+    this.meters.vm = avg('vm'); this.meters.vin = avg('vin'); this.meters.iusb = avg('iusb');
     for (const k in acc.MX) if (k.startsWith('vds:') || k.startsWith('vce:')) this.meters.vdsPk = Math.max(this.meters.vdsPk || 0, acc.MX[k]);
-    this.stats.maxI = Math.max(this.stats.maxI, acc.iMax);
     for (const k in acc.S) if (k.startsWith('ib:')) { this.meters.ibat = avg(k); const id = k.slice(3), b = this.bat[id]; if (b && !this.env.charger) { const cap = this.part(id).type === 'bat9' ? 0.5 * 3600 : 7 * 3600; b.soc = Math.max(0, b.soc - avg(k) * h / cap); this.stats.energy += avg(k) * this.batV(id) * h; } }
-    if (Math.abs(this.meters.i) > 0.05) this.stats.onTime += h;
     // motor thermal
     const mot = this.partOfType('motor');
     if (mot && !this.dead[mot.id]) {
@@ -382,7 +429,7 @@ export class World {
         const I = rms('if:' + p.id), r = p.amps || 3, pk = Math.max(Math.abs(mx('if:' + p.id)), Math.abs(mn('if:' + p.id)));
         let fh = this.fuseHeat[p.id] || 0;
         fh += Math.max(0, I * I - 1.21 * r * r) * h; fh = Math.max(0, fh - 0.3 * r * r * h);
-        if (pk > 25 * r) fh += pk * pk * Math.min(h, 0.002);
+        if (pk > 25 * r) fh += Math.min(pk * pk * 0.002, acc.S2['if:' + p.id] || 0);
         this.fuseHeat[p.id] = fh;
         if (fh > r * r && !this.blown.has(p.id)) { this.blown.add(p.id); this.dirty = true; this.note('fuse' + p.id, 'bad', 'PUMUTOK ANG FUSE (' + r + 'A)! Iyan ang trabaho nito: putulin ang kuryente bago masunog ang wire o ang baterya. Hanapin ang dahilan bago palitan.'); this.stats.cost += 10; this.emit('fuse', p.id); }
       }
@@ -402,7 +449,7 @@ export class World {
       const target = amb + 35 * (I / spec.amp) ** 2;
       const pk = Math.max(Math.abs(mx('iw' + k)), Math.abs(mn('iw' + k)));
       let tw = this.wireT[k] = relax(this.wireT[k] ?? amb, target, spec.tau, h);
-      if (pk > 40 && h < 0.05) tw = this.wireT[k] = Math.max(tw, amb + 35 * (pk / spec.amp) ** 2 * Math.min(1, h / spec.tau * 4));
+      if (pk > 40) tw = this.wireT[k] = Math.max(tw, amb + 35 / (spec.amp * spec.amp) * Math.min(pk * pk, (acc.S2['iw' + k] || 0) * 4 / spec.tau)); // biglang init mula sa ∫I²dt ng maikling short
       if (tw > 70) this.note('wwarm' + k, 'warn', 'Umiinit ang ' + spec.name + ' (' + tw.toFixed(0) + '°C) — ' + I.toFixed(1) + 'A ang dumadaan, ' + spec.amp + 'A lang ang kaya nito.');
       if (tw > 105) this.note('wsmoke' + k, 'bad', 'UMUUSOK ANG WIRE! (' + tw.toFixed(0) + '°C) Natutunaw na ang balot nito.');
       if (tw > 150) { this.broken.add(k); this.dirty = true; this.rewireSoft(); this.note('wmelt' + k, 'bad', 'NATUNAW AT NAPUTOL ANG WIRE! Masyadong manipis para sa ' + I.toFixed(1) + 'A. Gumamit ng mas makapal na wire para sa motor at baterya.'); this.stats.cost += 2; this.emit('melt', k); }
@@ -447,8 +494,6 @@ export class World {
     if (!fg.length && Object.keys(this.floatVg).length) { this.floatVg = {}; this.dirty = true; }
     // feed at manukan
     this.farmStep(h);
-    // scope boundary
-    if (this.scope.on) this.scopePush(this.t, this.m.i, T);
   }
   rewireSoft() { this.tables.clear(); }
   kill(id, mode, msg, cost) {
@@ -471,9 +516,9 @@ export class World {
   timeOfDay() { return this.clock() % 86400; }
   farmStep(h) {
     const F = this.feed, R = this.farm;
-    const tod0 = (this.clock() - h) % 86400, tod = this.clock() % 86400;
+    const tod0 = (this.clock() - h) % 86400, tod = this.clock() % 86400, tm = (this.clock() - h / 2) % 86400;
     const day = Math.floor(this.clock() / 86400) + 1;
-    const daylight = tod >= FARM.dayStart && tod < FARM.dayEnd;
+    const daylight = tm >= FARM.dayStart && tm < FARM.dayEnd;
     const needRate = FARM.hens * FARM.gPerHenDay / (FARM.dayEnd - FARM.dayStart);
     if (daylight) R.deficit += needRate * h;
     if (R.deficit > 0 && F.trough > 0) {
@@ -494,6 +539,26 @@ export class World {
     if (R.eggsPending && tod >= FARM.dayStart && tod0 < FARM.dayStart) { R.eggs = R.eggsPending; R.eggsTotal += R.eggsPending; R.eggsPending = 0; this.emit('eggs', R.eggs); }
   }
   hunger() { return Math.min(1, this.farm.deficit / 600); }
+  /* Lumaktaw ng d segundo sa orasan (fast-forward) habang walang nangyayari: kumakain pa rin ang mga manok
+     at lumalamig ang mga piyesa, pero hindi tumatakbo ang code (parang pinabilis na video). */
+  skip(d) {
+    if (!(d > 0)) return;
+    const amb = this.env.ambient;
+    let left = d;
+    while (left > 1e-6) {
+      const tod = this.timeOfDay();
+      let h = left;
+      for (const b of [FARM.dayStart, FARM.dayEnd, 86400]) { let x = b - tod; if (x <= 1e-6) x += 86400; if (x < h) h = x; }
+      this.clock0 += h; this.farmStep(h); left -= h;
+    }
+    this.m.T = relax(this.m.T, amb, MOTOR.tauTh, d);
+    for (const id in this.temp) this.temp[id] = relax(this.temp[id], amb, 30, d);
+    this.wireT = this.wireT.map(x => relax(x, amb, 40, d));
+    for (const id in this.fuseHeat) this.fuseHeat[id] = 0;
+    this.usbHeat = 0;
+    this.stats.skipped = (this.stats.skipped || 0) + d;
+    this.emit('skip', d);
+  }
 
   /* -------- scope -------- */
   scopePush(t, i, T) {
@@ -525,16 +590,71 @@ export class World {
 }
 
 /* ================= integration ng kuryente ================= */
-function newAcc() { return { Q: 0, I2: 0, iMax: 0, S: {}, S2: {}, MX: {}, MN: {} }; }
+const NEEDED = /^(vm|vin|iusb|v5|irev|preg)$|^(vds|vce|ib|P|aval|id|if|vc|ish|buz|vcc):|^(iw|pi|pc)\d+$/;
+function newAcc() { return { h: 0, Q: 0, I2: 0, iMax: 0, iStep: 0, tabs: new Map(), S: {}, S2: {}, MX: {}, MN: {} }; }
 function relax(x, target, tau, h) { return target + (x - target) * Math.exp(-h / tau); }
 
-// ihanda ang table: slopes at mga pangalan ng dami na kailangang i-integrate
+// ihanda ang table: slopes, at hatiin ang mga dami: CONST (hindi nagbabago sa kuryente ng motor),
+// LINEAR (a + b·i, hal. kuryente ng wire na daanan ng motor) at PWL (iba pa) — para mabilis ang integration
 function prep(T) {
   const n = T.n, xs = T.xs;
-  T.names = Object.keys(T.q).filter(k => k !== 'vp' && k !== 'vn');
+  T.names = Object.keys(T.q).filter(k => NEEDED.test(k)); // ang mga dami lang na ginagamit ng slowStep
   T.vm = T.q.vm || new Float64Array(n);
   T.open = new Uint8Array(Math.max(1, n - 1));
   for (let k = 0; k + 1 < n; k++) { const s = (T.vm[k + 1] - T.vm[k]) / (xs[k + 1] - xs[k]); if (s < -500) T.open[k] = 1; }
+  T.cN = []; T.cV = []; T.lN = []; T.lA = []; T.lB = []; T.pN = [];
+  T.fuseN = T.names.filter(k => k.startsWith('if:'));
+  const xmax = n ? Math.max(Math.abs(xs[0]), Math.abs(xs[n - 1])) : 0;
+  for (const name of T.names) {
+    const y = T.q[name];
+    if (n < 2) { T.cN.push(name); T.cV.push(y[0]); continue; }
+    const b = (y[n - 1] - y[0]) / (xs[n - 1] - xs[0]), a = y[0] - b * xs[0];
+    let ymax = 0; for (let k = 0; k < n; k++) { const v = Math.abs(y[k]); if (v > ymax) ymax = v; }
+    const tol = 1e-6 * (ymax + Math.abs(b) * xmax) + 1e-7; // 0.0001% o 0.1 µ(A/V): walang epekto sa init at pagkasira
+    let lin = true;
+    for (let k = 1; k < n - 1; k++) if (Math.abs(a + b * xs[k] - y[k]) > tol) { lin = false; break; }
+    if (!lin) T.pN.push(name);
+    else if (Math.abs(b) * xmax <= tol) { T.cN.push(name); T.cV.push(y[0]); }
+    else { T.lN.push(name); T.lA.push(a); T.lB.push(b); }
+  }
+}
+// ipunin ang resulta ng isang acc (na inulit nang n beses) sa isa pa
+function mergeAcc(acc, a, n) {
+  acc.Q += a.Q * n; acc.I2 += a.I2 * n;
+  if (a.iMax > acc.iMax) acc.iMax = a.iMax;
+  if (a.iStep > acc.iStep) acc.iStep = a.iStep;
+  for (const [T, s] of a.tabs) {
+    let ts = acc.tabs.get(T);
+    if (!ts) { ts = { dt: 0, Q: 0, I2: 0, hi: -Infinity, lo: Infinity }; acc.tabs.set(T, ts); }
+    ts.dt += s.dt * n; ts.Q += s.Q * n; ts.I2 += s.I2 * n;
+    if (s.hi > ts.hi) ts.hi = s.hi; if (s.lo < ts.lo) ts.lo = s.lo;
+  }
+  for (const nm in a.S) {
+    acc.S[nm] = (acc.S[nm] || 0) + a.S[nm] * n; acc.S2[nm] = (acc.S2[nm] || 0) + a.S2[nm] * n;
+    if (acc.MX[nm] === undefined || a.MX[nm] > acc.MX[nm]) acc.MX[nm] = a.MX[nm];
+    if (acc.MN[nm] === undefined || a.MN[nm] < acc.MN[nm]) acc.MN[nm] = a.MN[nm];
+  }
+}
+// kumpletuhin ang S, S2, MX, MN ng mga CONST at LINEAR na dami mula sa naipong ∫dt, ∫i, ∫i², min/max ng bawat table
+function finalize(acc) {
+  const S = acc.S, S2 = acc.S2, MX = acc.MX, MN = acc.MN;
+  for (const [T, ts] of acc.tabs) {
+    const dt = ts.dt; if (!(dt > 0)) continue;
+    for (let j = 0; j < T.cN.length; j++) {
+      const nm = T.cN[j], c = T.cV[j];
+      S[nm] = (S[nm] || 0) + c * dt; S2[nm] = (S2[nm] || 0) + c * c * dt;
+      if (MX[nm] === undefined || c > MX[nm]) MX[nm] = c;
+      if (MN[nm] === undefined || c < MN[nm]) MN[nm] = c;
+    }
+    for (let j = 0; j < T.lN.length; j++) {
+      const nm = T.lN[j], a = T.lA[j], b = T.lB[j];
+      S[nm] = (S[nm] || 0) + a * dt + b * ts.Q;
+      S2[nm] = (S2[nm] || 0) + a * a * dt + 2 * a * b * ts.Q + b * b * ts.I2;
+      const v1 = a + b * ts.hi, v2 = a + b * ts.lo, hi = v1 > v2 ? v1 : v2, lo = v1 < v2 ? v1 : v2;
+      if (MX[nm] === undefined || hi > MX[nm]) MX[nm] = hi;
+      if (MN[nm] === undefined || lo < MN[nm]) MN[nm] = lo;
+    }
+  }
 }
 export function val(T, name, i) {
   const y = T.q[name]; if (!y) return 0; if (T.n < 2) return y[0];
@@ -583,21 +703,27 @@ function accum(T, acc, k, iInf, B, tau, dt, e1) {
   if (dt <= 0) return;
   const one = tau > 0 ? tau * (1 - e1) : 0, two = tau > 0 ? tau / 2 * (1 - e1 * e1) : 0;
   // kuryente ng motor
-  acc.Q += iInf * dt + B * one;
-  acc.I2 += iInf * iInf * dt + 2 * iInf * B * one + B * B * two;
-  const ia = Math.abs(iInf + B), ib = Math.abs(iInf + B * e1);
+  const q = iInf * dt + B * one, q2 = iInf * iInf * dt + 2 * iInf * B * one + B * B * two;
+  acc.Q += q; acc.I2 += q2;
+  const va = iInf + B, vb = iInf + B * e1, ia = Math.abs(va), ib = Math.abs(vb);
   if (ia > acc.iMax) acc.iMax = ia; if (ib > acc.iMax) acc.iMax = ib;
-  const xs = T.xs, n = T.n;
-  for (const name of T.names) {
-    const y = T.q[name];
-    let qa, qb;
-    if (n < 2) { qa = y[0]; qb = 0; }
-    else { const s = (y[k + 1] - y[k]) / (xs[k + 1] - xs[k]); qa = y[k] + s * (iInf - xs[k]); qb = s * B; }
-    acc.S[name] = (acc.S[name] || 0) + qa * dt + qb * one;
-    acc.S2[name] = (acc.S2[name] || 0) + qa * qa * dt + 2 * qa * qb * one + qb * qb * two;
+  if (ia > acc.iStep) acc.iStep = ia; if (ib > acc.iStep) acc.iStep = ib;
+  // bawat table: ∫dt, ∫i, ∫i², min/max ng i (para sa CONST at LINEAR na dami)
+  let ts = acc.tabs.get(T);
+  if (!ts) { ts = { dt: 0, Q: 0, I2: 0, hi: -Infinity, lo: Infinity }; acc.tabs.set(T, ts); }
+  ts.dt += dt; ts.Q += q; ts.I2 += q2;
+  if (va > ts.hi) ts.hi = va; if (vb > ts.hi) ts.hi = vb; if (va < ts.lo) ts.lo = va; if (vb < ts.lo) ts.lo = vb;
+  // PWL na dami: eksakto bawat piraso
+  const pN = T.pN; if (!pN.length) return;
+  const xs = T.xs, S = acc.S, S2 = acc.S2, MX = acc.MX, MN = acc.MN;
+  for (let j = 0; j < pN.length; j++) {
+    const name = pN[j], y = T.q[name];
+    const s = (y[k + 1] - y[k]) / (xs[k + 1] - xs[k]), qa = y[k] + s * (iInf - xs[k]), qb = s * B;
+    S[name] = (S[name] || 0) + qa * dt + qb * one;
+    S2[name] = (S2[name] || 0) + qa * qa * dt + 2 * qa * qb * one + qb * qb * two;
     const v0 = qa + qb, v1 = qa + qb * e1;
     const hi = v0 > v1 ? v0 : v1, lo = v0 < v1 ? v0 : v1;
-    if (acc.MX[name] === undefined || hi > acc.MX[name]) acc.MX[name] = hi;
-    if (acc.MN[name] === undefined || lo < acc.MN[name]) acc.MN[name] = lo;
+    if (MX[name] === undefined || hi > MX[name]) MX[name] = hi;
+    if (MN[name] === undefined || lo < MN[name]) MN[name] = lo;
   }
 }

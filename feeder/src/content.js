@@ -1,7 +1,7 @@
 /* content.js — Mga misyon ng PatukaBot 3D (Tagalog).
    Bawat aralin: step-by-step na parang tinuturuan ang bata → halimbawa sa totoong buhay → main takeaway.
    Ang bawat misyon ay may circuit, code (C++ at Python), mga layunin, at awtomatikong pagsusuri (test.check). */
-import { C } from './tester.js';
+import { C, fastForward } from './tester.js';
 
 export const P = (id, type, x = {}) => ({ id, type, ...x });
 export const W = (a, b, gauge = 'thin', x = {}) => ({ a, b, gauge, ...x });
@@ -1481,7 +1481,7 @@ const FINAL_C = `// PATUKABOT — ang buong feeder (30 manok)
 RTC_DS3231 rtc;
 LiquidCrystal_I2C lcd(0x27, 16, 2);
 const int ENA = 9, IN1 = 8, IN2 = 7, BUZZER = 4, BUTTON = 6, TRIG = 11, ECHO = 12;
-const float GPS = 18.8;      // gramo bawat segundo sa PWM 220
+const float GPS = 13.9;      // gramo bawat segundo sa PWM 220 (sinukat sa L298N)
 const float LIMIT = 1.3;     // amps: bara
 int huliOras = -1;
 float kulang = 0;            // gramo na hindi pa naibibigay
@@ -1543,7 +1543,7 @@ const FINAL_SOL_C = `// PATUKABOT — ang buong feeder (30 manok)
 RTC_DS3231 rtc;
 LiquidCrystal_I2C lcd(0x27, 16, 2);
 const int ENA = 9, IN1 = 8, IN2 = 7, BUZZER = 4, BUTTON = 6, TRIG = 11, ECHO = 12;
-const float GPS = 18.8;      // gramo bawat segundo sa PWM 220
+const float GPS = 13.9;      // gramo bawat segundo sa PWM 220 (sinukat sa L298N)
 const float LIMIT = 1.3;     // amps: bara
 int huliOras = -1;
 float kulang = 0;            // gramo na hindi pa naibibigay
@@ -1567,7 +1567,7 @@ void hinto()         { analogWrite(ENA, 0); }
 // Magpakain ng "gramo". Ibinabalik kung ilang gramo ang HINDI naibigay (0 = tapos).
 float magpakain(float gramo) {
   for (int p = 90; p <= 220; p += 10) { pasulong(p); delay(50); }   // soft start
-  float natira = gramo - 7;                    // mga 7 g habang nag-soft start
+  float natira = gramo;
   int subok = 0;
   while (natira > 0) {
     delay(100);
@@ -1630,7 +1630,7 @@ BUZZER = 4
 BUTTON = 6
 TRIG = 11
 ECHO = 12
-GPS = 18.8      # gramo bawat segundo sa PWM 220
+GPS = 13.9      # gramo bawat segundo sa PWM 220 (sinukat sa L298N)
 LIMIT = 1.3     # amps: bara
 huliOras = -1
 kulang = 0      # gramo na hindi pa naibibigay
@@ -1714,7 +1714,7 @@ BUZZER = 4
 BUTTON = 6
 TRIG = 11
 ECHO = 12
-GPS = 18.8      # gramo bawat segundo sa PWM 220
+GPS = 13.9      # gramo bawat segundo sa PWM 220 (sinukat sa L298N)
 LIMIT = 1.3     # amps: bara
 huliOras = -1
 kulang = 0      # gramo na hindi pa naibibigay
@@ -1752,7 +1752,7 @@ def magpakain(gramo):
     for p in range(90, 221, 10):     # soft start
         pasulong(p)
         delay(50)
-    natira = gramo - 7               # mga 7 g habang nag-soft start
+    natira = gramo
     subok = 0
     while natira > 0:
         delay(100)
@@ -1859,14 +1859,18 @@ export function jamOnFeed(day, n, after, kind) {
   };
 }
 
-const D = 86400, t0 = 5 * 3600 + 50 * 60;  // simula: 5:50 ng umaga, Araw 1
+const t0 = 5 * 3600 + 59 * 60;  // simula: 5:59 ng umaga, Araw 1
+// Fast-forward: kapag tahimik ang feeder nang 3 minuto, lumaktaw sa 20 s bago ang 6:00, 10:00, 14:00 o hatinggabi.
+// Tapos na ang pagsubok kapag nabilang na ang 2 araw.
+const FINAL_FF = [[6 * 3600, 10 * 3600, 14 * 3600, { tod: 0, lead: -5 }], { quiet: 180, lead: 20, done: w => w.farm.fedPct.length >= 2 }];
 MISSIONS.push({
   id: 'm12', ch: 5, title: 'Final: PatukaBot sa Manukan', sub: '30 manok, 2 araw, bara, bato at paubos na pakain', xp: 400, final: true,
   lesson: {
     topic: 'ang buong automatic chicken feeder',
     bata: [
       'Ang 30 manok ay kumakain ng mga 115 g bawat isa sa isang araw: 30 × 115 = 3,450 g bawat araw.',
-      'Hatiin sa 3 pakain (6:00, 10:00, 14:00): mga 1,150 g bawat isa. Sa 18.8 g bawat segundo, mga 61 segundo ng pag-ikot.',
+      'Hatiin sa 3 pakain (6:00, 10:00, 14:00): mga 1,150 g bawat isa. Sa L298N, mga 13.9 g bawat segundo sa PWM 220, kaya mga 83 segundo ng pag-ikot.',
+      'Bakit mas mabagal kaysa sa MOSFET (18.8 g/s)? Ang L298N ay kumakain ng mga 2V sa loob nito (mainit ang heatsink!). Kaya laging SUKATIN ang totoong bilis ng sarili mong makina — iyan ang tinatawag na kalibrasyon.',
       'Ang orasan (RTC) ang nagsasabi kung kailan. Ang "huliOras" ang pumipigil sa paulit-ulit na pakain.',
       'Ang bantay-kuryente (ACS712) ang nakakaalam kung may bara. Atras-abante para sa buo-buong pakain; alarma kapag bato.',
       'Ang sensor ng laman (HC-SR04) ang nagbababala bago maubos ang pakain.',
@@ -1878,6 +1882,7 @@ MISSIONS.push({
     safety: ['Laging patay ang motor bago mag-alarma — ligtas na makakalapit ang tao.', 'May fuse at makapal na wire sa baterya.', 'Hindi lalampas sa 70°C ang motor.'],
   },
   scene: { load: 'auger', usb: false, charger: true, hopper: 6000, trough: 0, clock0: t0, farm: true },
+  ff: FINAL_FF,
   controls: ['speed', 'jam', 'hopper'],
   parts: [...GUARD_PARTS(), P('r', 'rtc'), P('l', 'lcd'), P('s', 'sonar'), P('k', 'button')],
   wires: [...GUARD_WIRES(), W('f.2', 'u.VIN'),
@@ -1885,7 +1890,7 @@ MISSIONS.push({
     W('l.VCC', 'r.VCC'), W('l.GND', 'r.GND'), W('l.SDA', 'r.SDA'), W('l.SCL', 'r.SCL'),
     W('s.VCC', 'c.VCC'), W('s.GND', 'c.GND'), W('s.TRIG', 'u.D11'), W('s.ECHO', 'u.D12'), W('k.1', 'u.D6'), W('k.2', 'z.N')].map(w => ({ ...w, lock: true })),
   hooks: () => [farmerHook()],
-  task: 'Kumpletuhin ang code ng PatukaBot. Susubukin ito nang 2 araw (pinabilis): pakain sa 6:00, 10:00 at 14:00, may buo-buong pakain na babara sa Araw 1, BATO sa Araw 2, at mauubos ang hopper. Si Mang Ambo ay darating 5 minuto pagkatapos tumunog ang alarma.',
+  task: 'Kumpletuhin ang code ng PatukaBot. Susubukin ito nang 2 araw (pinabilis: nilalaktawan ang mga oras na tahimik ang feeder): pakain sa 6:00, 10:00 at 14:00, may buo-buong pakain na babara sa Araw 1, BATO sa Araw 2, at mauubos ang hopper. Si Mang Ambo ay darating 5 minuto pagkatapos tumunog ang alarma.',
   goals: [
     { id: 'g1', t: 'Busog ang mga manok: 90% pataas ng kailangan bawat araw.' },
     { id: 'g2', t: 'Walang nasira, at hindi lumampas sa 70°C ang motor.' },
@@ -1896,11 +1901,10 @@ MISSIONS.push({
   code: { c: FINAL_C, py: FINAL_PY },
   sol: { c: FINAL_SOL_C, py: FINAL_SOL_PY },
   test: {
-    secs: 2 * (18 * 3600 + 10 * 60 - t0) + 400, sample: 5, minLoop: 0.05, progress: true,
+    secs: 12000, sample: 2, minLoop: 0.05,
+    progress: w => Math.min(1, ((w.farm.day - 1) + Math.max(0, Math.min(1, (w.timeOfDay() - 5.9 * 3600) / (8.6 * 3600)))) / 2),
     events: [
-      { t: 0, do: 'fn', fn: (w, rec) => { rec.hooks.push(farmerHook(), jamOnFeed(1, 2, 20, 'clump'), jamOnFeed(2, 1, 12, 'stone')); } },
-      { t: 18 * 3600 + 10 * 60 - t0, do: 'clock', tod: t0 },                 // gabi: tulog ang manok (lalaktawan)
-      { t: 2 * (18 * 3600 + 10 * 60 - t0), do: 'clock', tod: 0 * 3600 + 1 },  // hatinggabi ng Araw 2 → bilangan
+      { t: 0, do: 'fn', fn: (w, rec) => { rec.hooks.push(farmerHook(), jamOnFeed(1, 2, 20, 'clump'), jamOnFeed(2, 1, 12, 'stone'), fastForward(...FINAL_FF)); } },
     ],
     check: ctx => {
       const R = ctx.w.farm, fed = R.fedPct.slice(0, 2), farmer = ctx.rec ? (ctx.rec.farmer || []) : [];

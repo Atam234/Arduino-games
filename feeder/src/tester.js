@@ -55,6 +55,7 @@ export async function runCheck(M, parts, wires, code, lang, opts = {}) {
   const applyEvents = () => {
     while (ei < evs.length && w.t >= evs[ei].t) { applyEvent(w, evs[ei], rec); ei++; }
   };
+  let m = null;
   const orig = w.advance.bind(w);
   w.advance = dt => {
     // hatiin para tumama sa oras ng mga event at sa recorder
@@ -63,10 +64,11 @@ export async function runCheck(M, parts, wires, code, lang, opts = {}) {
       const nextE = ei < evs.length ? evs[ei].t - w.t : Infinity;
       const h = Math.min(left, Math.max(1e-6, nextE), rec.dt);
       orig(h); left -= h; applyEvents(); rec.tick();
-      if (opts.onProgress && (rec.tl.length % 50 === 0)) opts.onProgress(w.t / T.secs);
+      if (rec.stop && m) { m.o.until = w.t; break; }
+      if (opts.onProgress && (rec.tl.length % 50 === 0)) opts.onProgress(T.progress ? T.progress(w) : w.t / T.secs);
     }
   };
-  const m = new MCU(w, { fast: true, until: T.secs, maxWall: opts.maxWall || 45000, minLoop: T.minLoop });
+  m = new MCU(w, { fast: true, until: T.secs, maxWall: opts.maxWall || 45000, minLoop: T.minLoop });
   let comp = { errors: [], warnings: [] };
   if (code !== null && code !== undefined) {
     comp = m.load(code, lang);
@@ -74,7 +76,7 @@ export async function runCheck(M, parts, wires, code, lang, opts = {}) {
   }
   let res;
   if (m.factory) res = await m.run();
-  else { while (w.t < T.secs) { w.advance(Math.min(0.25, T.secs - w.t)); await null; } res = { ok: true }; }
+  else { while (w.t < T.secs && !rec.stop) { w.advance(Math.min(0.25, T.secs - w.t)); await null; } res = { ok: true }; }
   const ctx = { w, m, rec, tl: rec.tl, ev: rec.ev, res, parts, wires, diag: diagnose(parts, wires), log: w.log.slice(), serial: m.serial, warnings: comp.warnings };
   return ctx;
 }
@@ -87,10 +89,29 @@ export function applyEvent(w, e, rec) {
     case 'hopper': w.feed.hopper = e.g; w.once.delete('empty'); break;
     case 'trough': w.feed.trough = e.g; break;
     case 'clock': { const tod = w.timeOfDay(); let d = e.tod - tod; if (d < 0) d += 86400; w.clock0 += d; break; }
+    case 'skip': { const tod = w.timeOfDay(); let d = e.tod - tod; if (d < 0) d += 86400; w.skip(d); break; }
     case 'brake': w.env.brake = e.v; break;
     case 'farmer': w._farmer = true; break;
     case 'fn': e.fn(w, rec); break;
   }
+}
+
+/* Fast-forward: kapag tahimik na ang feeder nang "quiet" na segundo (patay ang motor, walang alarma),
+   lumaktaw sa "lead" segundo bago ang susunod na mahalagang oras (hal. 6:00, 10:00, 14:00, hatinggabi).
+   Tumitigil ang pagsubok kapag done(w) ay totoo. */
+export function fastForward(times, { quiet = 180, lead = 20, done = null } = {}) {
+  let since = -1;
+  return (w, rec) => {
+    if (done && done(w)) { rec.stop = true; return; }
+    const busy = Math.abs(w.meters.rpm) > 0.5 || w.buzz || Math.abs(w.meters.i) > 0.05 || w.mcu.state !== 'on';
+    if (busy) { since = -1; return; }
+    if (since < 0) { since = w.t; return; }
+    if (w.t - since < quiet) return;
+    const tod = w.timeOfDay();
+    let best = Infinity;
+    for (const x of times) { const l = x.lead ?? lead; let d = (x.tod ?? x) - l - tod; while (d <= 0) d += 86400; if (d < best) best = d; }
+    if (best > 30) { w.skip(best); since = w.t; if (rec.skips) rec.skips.push({ t: w.t, d: best }); else rec.skips = [{ t: w.t, d: best }]; }
+  };
 }
 
 /* Mga karaniwang pagsusuri */
